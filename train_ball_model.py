@@ -19,7 +19,12 @@ model = tf.keras.Sequential([
     tf.keras.layers.Dense(1, activation="sigmoid")
 ])
 model.compile(optimizer="adam", loss="binary_crossentropy", metrics=["accuracy"])
-model.fit(train, validation_data=val, epochs=15)
+callbacks = [
+    tf.keras.callbacks.EarlyStopping(
+        monitor="val_accuracy", patience=8, mode="max", restore_best_weights=True
+    )
+]
+model.fit(train, validation_data=val, epochs=50, callbacks=callbacks)
 converter = tf.lite.TFLiteConverter.from_keras_model(model)
 (OUT / "model.tflite").write_bytes(converter.convert())
 print("created", OUT / "model.tflite")
