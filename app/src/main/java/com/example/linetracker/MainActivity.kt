@@ -12,6 +12,9 @@ import android.view.Gravity
 import android.widget.*
 
 class MainActivity : Activity() {
+    private val defaultRegion = intArrayOf(38, 28, 62, 77)
+    private val legacyWideRegion = intArrayOf(25, 15, 75, 90)
+    private val defaultTarget = intArrayOf(45, 41, 55, 63)
     private val captureRequest = 1001
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private lateinit var xInput: EditText
@@ -123,7 +126,7 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply { text = "공 출발 영역 그리기"; setOnClickListener { openSelector("launch") } })
         pitchOnly = CheckBox(this).apply { text = "투구 후보 구간만 영상 및 사진 저장 (실험, 기본 OFF)"; isChecked = false }
         root.addView(pitchOnly)
-        deepCheck=CheckBox(this).apply { text="3.4.6 경량 성능 기록 (FPS, 좌표, 도착 예측)"; isChecked=true }; root.addView(deepCheck)
+        deepCheck=CheckBox(this).apply { text="3.5.2 경량 성능 기록 (FPS, 좌표, 도착 예측, 스트라이크 판정)"; isChecked=true }; root.addView(deepCheck)
         cvCheck=CheckBox(this).apply { text="OpenCV + Kalman 실험 모드"; isChecked=true }; root.addView(cvCheck)
         battingGate = CheckBox(this).apply { text = "일반 모드에서만 타격 화면 제한"; isChecked = false }
         root.addView(battingGate)
@@ -131,7 +134,7 @@ class MainActivity : Activity() {
         bitrateSpinner = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("1", "2", "4")); setSelection(1) }
         root.addView(bitrateSpinner)
         label("공 탐색 범위: 왼쪽 / 위 / 오른쪽 / 아래 (%)")
-        regionInputs = listOf("왼쪽" to "25", "위" to "15", "오른쪽" to "75", "아래" to "90")
+        regionInputs = listOf("왼쪽" to "38", "위" to "28", "오른쪽" to "62", "아래" to "77")
             .map { field(it.first, it.second) }
         root.addView(Button(this).apply { text = "공 탐색 범위 그리기"; setOnClickListener { openSelector("region") } })
         label("접촉 영역: 왼쪽 / 위 / 오른쪽 / 아래 (%)")
@@ -139,6 +142,25 @@ class MainActivity : Activity() {
             .map { field(it.first, it.second) }
         root.addView(Button(this).apply { text = "접촉 선/면 그리기"; setOnClickListener { openSelector("target") } })
         root.addView(Button(this).apply { text = "화면에서 터치 위치 찍기"; setOnClickListener { openSelector("tap") } })
+        root.addView(Button(this).apply {
+            text = "3초 후 저장 좌표 터치 테스트"
+            setOnClickListener {
+                if (AutoTapService.instance == null) {
+                    Toast.makeText(this@MainActivity,"접근성 권한을 먼저 켜주세요",Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val tap = fields(listOf(xInput,yInput), intArrayOf(50,50))
+                saveSide()
+                Toast.makeText(this@MainActivity,"3초 안에 게임 화면으로 전환하세요",Toast.LENGTH_LONG).show()
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    val metrics = android.util.DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(metrics)
+                    val accepted = AutoTapService.tap(metrics.widthPixels*tap[0]/100f, metrics.heightPixels*tap[1]/100f)
+                    Toast.makeText(this@MainActivity,if(accepted) "터치 요청 성공" else "터치 요청 실패",Toast.LENGTH_SHORT).show()
+                },3000L)
+            }
+        })
         label("타이밍 보정 (ms): 음수 = 예측으로 빠르게 / 양수 = 늦게, -150 ~ +150")
         timingInput = field("보정 ms", "0", true)
         root.addView(Button(this).apply { text = "현재 타석 설정 저장"; setOnClickListener { saveSide(); Toast.makeText(this@MainActivity, "설정 저장 완료", Toast.LENGTH_SHORT).show() } })
@@ -243,8 +265,8 @@ class MainActivity : Activity() {
         fields.mapIndexed { index, edit -> (edit.text.toString().toIntOrNull() ?: defaults[index]).coerceIn(0, 100) }.toIntArray()
 
     private fun saveSide() {
-        val region = fields(regionInputs, intArrayOf(25,15,75,90))
-        val target = fields(targetInputs, intArrayOf(45,41,55,63))
+        val region = fields(regionInputs, defaultRegion)
+        val target = fields(targetInputs, defaultTarget)
         val tap = fields(listOf(xInput,yInput), intArrayOf(50,50))
         val timing = (timingInput.text.toString().toIntOrNull() ?: 0).coerceIn(-150, 150)
         prefs.edit().putString("game_package", appInput.text.toString().trim()).putString(key("launch"), fields(launchInputs,intArrayOf(42,30,58,50)).joinToString(",")).putString("pitcher", pitcherInput.text.toString()).putString(key("region"), region.joinToString(","))
@@ -262,7 +284,13 @@ class MainActivity : Activity() {
             inputs.forEachIndexed { index, input -> input.setText(saved?.getOrNull(index) ?: defaults[index]) }
         }
         restore("launch", launchInputs, listOf("42","30","58","50"))
-        restore("region", regionInputs, listOf("25","15","75","90"))
+        restore("region", regionInputs, listOf("38","28","62","77"))
+        // Existing installs retain SharedPreferences. Migrate only the previous
+        // stock wide ROI; user-drawn custom regions remain untouched.
+        if (fields(regionInputs, defaultRegion).contentEquals(legacyWideRegion)) {
+            regionInputs.forEachIndexed { index, input -> input.setText(defaultRegion[index].toString()) }
+            prefs.edit().putString(key("region"), defaultRegion.joinToString(",")).apply()
+        }
         restore("target", targetInputs, listOf("45","41","55","63"))
         restore("tap", listOf(xInput,yInput), listOf("50","50"))
         timingInput.setText(prefs.getInt(key("timing"), prefs.getInt("${side}_timing", 0)).toString())
@@ -354,8 +382,8 @@ class MainActivity : Activity() {
             putExtra("pitcher", pitcherInput.text.toString())
             putExtra("projectionData", data)
             putExtra("tapX", tap[0]); putExtra("tapY", tap[1])
-            putExtra("region", fields(regionInputs, intArrayOf(25,15,75,90)))
-            putExtra("target", fields(targetInputs, intArrayOf(45,41,55,63)))
+            putExtra("region", fields(regionInputs, defaultRegion))
+            putExtra("target", fields(targetInputs, defaultTarget))
             putExtra("timingMs", (timingInput.text.toString().toIntOrNull() ?: 0).coerceIn(-150,150))
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)

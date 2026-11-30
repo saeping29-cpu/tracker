@@ -23,15 +23,8 @@ class CaptureService : Service() {
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
     private val tracker = BallTracker()
-    private lateinit var ballClassifier: BallClassifier
-    private val strikeJudge = StrikeBallJudge()
-    private var modelBallProbability = 0f
-    private var modelSaysBall = false
-    private var modelAvailable = false
-    private var lastModelAt = 0L
-    private var lastPitchDecision = StrikeBallJudge.Decision.UNKNOWN
     private var target = intArrayOf(45, 41, 55, 63)
-    private var region = intArrayOf(25, 15, 75, 90)
+    private var region = intArrayOf(38, 28, 62, 77)
     private var timingMs = 0
     private var collectOnly = true
     private var tapX = 50
@@ -162,7 +155,6 @@ class CaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ballClassifier = BallClassifier(this)
         debugThread.start(); debugHandler=Handler(debugThread.looper)
         videoThread.start()
         videoHandler = Handler(videoThread.looper)
@@ -219,7 +211,7 @@ class CaptureService : Service() {
         timingMs = (intent?.getIntExtra("timingMs", 0) ?: 0).coerceIn(-150, 150)
         if(deep) {
             val dir=java.io.File(filesDir,"training/$session").apply { mkdirs() }
-            val settings=org.json.JSONObject().put("session",session).put("side",side).put("pitch_arm",pitchArm).put("pitch_form",pitchForm).put("roi",org.json.JSONArray(region.toList())).put("target",org.json.JSONArray(target.toList())).put("launch",org.json.JSONArray(tracker.launch.toList())).put("video_fps_target",videoFps).put("overlay",false).put("version","3.4.6").put("opencv_requested",tracker.useOpenCv).put("raw_only",true).put("batting_gate_bypassed",true)
+            val settings=org.json.JSONObject().put("session",session).put("side",side).put("pitch_arm",pitchArm).put("pitch_form",pitchForm).put("roi",org.json.JSONArray(region.toList())).put("target",org.json.JSONArray(target.toList())).put("launch",org.json.JSONArray(tracker.launch.toList())).put("video_fps_target",videoFps).put("overlay",false).put("version","3.5.2").put("opencv_requested",tracker.useOpenCv).put("raw_only",true).put("batting_gate_bypassed",true)
             debugWrite(dir,"settings.json", "",settings.toString()+"\n")
         }
         startForeground(1, notification("화면 캡처 준비 중"))
@@ -312,7 +304,7 @@ class CaptureService : Service() {
         val scene = battingDetector.observe(image)
         batting = deep || !battingGate || scene.batting
         if (scene.cut || !batting) {
-            tracker.reset(); pitchDetector.reset(); strikeJudge.reset(); trail.clear(); pitchUntil=0L
+            tracker.reset(); pitchDetector.reset(); trail.clear(); pitchUntil=0L
             if (scene.cut) diagnostic("scene cut: reset")
             if (!deep && (wasRecording || scene.cut)) videoHandler.post { closeVideo("scene ended"); clearPreRoll(); wasRecording=false }
         }
@@ -321,29 +313,17 @@ class CaptureService : Service() {
         // Positive timing delays the accessibility gesture after observed contact.
         if (hit && !collectOnly) scheduleTap(timingMs.coerceAtLeast(0).toLong())
         val observedPoint = tracker.point
-        if (observedPoint != null && tracker.confirmed && now - lastModelAt >= 80L) {
-            lastModelAt = now
-            val result = ballClassifier.classify(image, observedPoint)
-            modelAvailable = result.available
-            modelBallProbability = result.ballProbability
-            modelSaysBall = result.isBall
-        }
-        val verifiedBall = observedPoint != null && tracker.confirmed && (!modelAvailable || modelSaysBall)
-        if (verifiedBall) {
-            strikeJudge.observe(observedPoint!!, image.width, image.height, target, true)
+        if (observedPoint != null && tracker.confirmed) {
             if (!pitchSegmentActive) {
                 pitchId++
                 pitchSegmentActive = true
                 pitchStartAt = now
                 pitchFrame = 0
-                strikeJudge.start()
-                strikeJudge.observe(observedPoint, image.width, image.height, target, true)
             }
             pitchLastSeen = now
             pitchFrame++
         } else if (pitchSegmentActive && now - pitchLastSeen > 350L) {
-            lastPitchDecision = strikeJudge.finish()
-            diagnostic("pitch end id=$pitchId frames=$pitchFrame duration_ms=${now-pitchStartAt} model_ball=$modelSaysBall probability=$modelBallProbability decision=$lastPitchDecision")
+            diagnostic("pitch end id=$pitchId frames=$pitchFrame duration_ms=${now-pitchStartAt}")
             pitchSegmentActive = false
             pitchFrame = 0
         }
@@ -353,7 +333,7 @@ class CaptureService : Service() {
             val prefix="$frames,${image.timestamp},"
             val p=tracker.point; val pred=tracker.predictedPoint
             val a=tracker.arrival
-            debugWrite(dir,"arrival.csv","frame,image_ns,track_id,eta_ms,x,y,radius,observed_contact,strike_probability,decision", "$prefix${tracker.trackId},${a?.ms ?: ""},${a?.x ?: ""},${a?.y ?: ""},${a?.radius ?: ""},${tracker.contact},,${if(a!=null) "FORECAST_ONLY" else "WAIT"}\n")
+            debugWrite(dir,"arrival.csv","frame,image_ns,track_id,eta_ms,x,y,radius,observed_contact,strike_probability,decision", "$prefix${tracker.trackId},${a?.ms ?: ""},${a?.x ?: ""},${a?.y ?: ""},${a?.radius ?: ""},${tracker.contact},${tracker.strikeProbability},${tracker.decision}\n")
             debugWrite(dir,"frames.csv","frame,image_ns,elapsed_ms,pitch_id,pitch_frame,dt_ms,fps,batting,cut,x,y,radius,pred_x,pred_y,pred_radius,track_id,confidence_score,confirmed,vx_px_ms,vy_px_ms,ax_px_ms2,ay_px_ms2,radius_rate,tracker_ms,raw_candidates,candidates,debug_dropped,heap_bytes,tracker_enabled,green_pixels,scene_changed,engine", "$prefix${now-sessionStart},${if(pitchSegmentActive) pitchId else 0},${if(pitchSegmentActive) pitchFrame else 0},$dtMs,${if(dtMs>0) 1000f/dtMs else 0f},${scene.batting},${scene.cut},${p?.x ?: ""},${p?.y ?: ""},${p?.radius ?: ""},${pred?.x ?: ""},${pred?.y ?: ""},${pred?.radius ?: ""},${tracker.trackId},${tracker.confidence},${tracker.confirmed},${tracker.velocityX},${tracker.velocityY},${tracker.ax},${tracker.ay},${tracker.radiusRate},${if(batting && !scene.cut) tracker.processingMs else 0f},${tracker.rawCandidateCount},${tracker.candidateCount},$debugDropped,${Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory()},${batting && !scene.cut},${scene.green},${scene.changed},${tracker.engine}\n")
             if(tracker.debug && batting && !scene.cut) {
                 debugWrite(dir,"candidates.csv","frame,image_ns,stage,x,y,radius,pixels,bw,bh,changed,quality,result",tracker.debugRows.lineSequence().filter{it.isNotEmpty()}.joinToString("") { prefix+it+"\n" })
@@ -372,11 +352,9 @@ class CaptureService : Service() {
         val validContact = batting && tracker.confirmed && tracker.contact
         if (validContact) pitchUntil = minOf(pitchUntil, now+100L)
         
-        if (now - lastPointTime > 70L || !tracker.confirmed) trail.clear()
+        if (now - lastPointTime > 260L || !tracker.confirmed) trail.clear()
         if (point != null && tracker.confirmed) { trail.add(point); lastPointTime = now; if (trail.size > 8) trail.removeAt(0) }
-        val modelText = if (!modelAvailable) "AI OFF" else "AI ${if(modelSaysBall) "BALL" else "NO_BALL"} ${(modelBallProbability*100).toInt()}%"
-        val decisionText = if (pitchSegmentActive && strikeJudge.touchedZone) "STRIKE?" else lastPitchDecision.name
-        val trace = TraceFrame(image.width,image.height,region,target,point,trail.toList(),"${if(now<=pitchUntil) "PITCH" else "WAIT"} / $modelText / $decisionText / ${tracker.status} / ${actualFps}fps",validContact,frames,tracker.candidateCount,tracker.launch,if(batting && tracker.confirmed) tracker.predictedPoint else null,batting && tracker.confirmed)
+        val trace = TraceFrame(image.width,image.height,region,target,point,trail.toList(),"${if(now<=pitchUntil) "PITCH" else "WAIT"} / ${tracker.status} / ${actualFps}fps",validContact,frames,tracker.candidateCount,tracker.launch,if(batting && tracker.confirmed) tracker.predictedPoint else null,batting && tracker.confirmed)
         if (showOverlay && now-lastOverlay >= 16L) {
             lastOverlay=now
             mainHandler.post { if (!stopped) AutoTapService.instance?.showTrace(trace) }
@@ -453,7 +431,7 @@ class CaptureService : Service() {
         if (now - lastNotify > 800L) {
             lastNotify = now
             diagnostic("perf scan=${tracker.scanMode} pixels=${tracker.scanPixels} tracker_ms=${tracker.processingMs} analysis_ms=${SystemClock.elapsedRealtime()-now} fps=$actualFps capture=$captureFps video=$videoFpsActual candidates=${tracker.candidateCount}")
-            val message = "수집 $frames / 캡처 $captureFps · 추적 $actualFps · 영상 $videoFpsActual fps / 사진 $savedPictures / MP4 $videoFrames 프레임 / ${if(videoFailed) "오류" else if(recordVideo) "ON" else "OFF"} · ${tracker.status} · 자동 터치 OFF"
+            val message = "수집 $frames / 캡처 $captureFps · 추적 $actualFps · 영상 $videoFpsActual fps / 사진 $savedPictures / MP4 $videoFrames 프레임 / ${if(videoFailed) "오류" else if(recordVideo) "ON" else "OFF"} · ${tracker.status} · 자동 터치 ${if(collectOnly) "OFF" else "ON"}"
             mainHandler.post { if (!stopped) showStatus(message) }
         }
     }
@@ -473,11 +451,9 @@ class CaptureService : Service() {
             videoHandler.post { closeVideo("service stopped"); clearPreRoll(); videoThread.quitSafely() }
         }
         if (workerHandler == null) { videoThread.quitSafely(); debugThread.quitSafely() }
-        ballClassifier.close()
         projection?.stop(); projection = null
         workerThread?.quitSafely(); workerThread = null
         workerHandler = null
         super.onDestroy()
     }
 }
-
