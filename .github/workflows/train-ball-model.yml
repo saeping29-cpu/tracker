@@ -16,4 +16,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ball-model-tflite
-          path: output/model.tflite
+          path: output/
