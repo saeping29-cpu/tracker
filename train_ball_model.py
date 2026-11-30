@@ -25,6 +25,26 @@ callbacks = [
     )
 ]
 model.fit(train, validation_data=val, epochs=50, callbacks=callbacks)
+
+# Report validation errors: class 0 = ball, class 1 = no_ball.
+y_true = []
+y_pred = []
+for images, labels in val:
+    probs = model.predict(images, verbose=0).reshape(-1)
+    y_true.extend(labels.numpy().astype(int).reshape(-1))
+    y_pred.extend((probs >= 0.5).astype(int))
+tp = sum(t == 1 and p == 1 for t, p in zip(y_true, y_pred))
+tn = sum(t == 0 and p == 0 for t, p in zip(y_true, y_pred))
+fp = sum(t == 0 and p == 1 for t, p in zip(y_true, y_pred))
+fn = sum(t == 1 and p == 0 for t, p in zip(y_true, y_pred))
+total = max(1, len(y_true))
+metrics = (f"validation_total={len(y_true)}\n"
+           f"accuracy={(tp + tn) / total:.4f}\n"
+           f"confusion_matrix=[[{tn},{fp}],[{fn},{tp}]]\n"
+           f"no_ball_as_ball_false_positive={fp}\n"
+           f"ball_as_no_ball_false_negative={fn}\n")
+(OUT / "validation_metrics.txt").write_text(metrics)
+print(metrics)
 converter = tf.lite.TFLiteConverter.from_keras_model(model)
 (OUT / "model.tflite").write_bytes(converter.convert())
 print("created", OUT / "model.tflite")
