@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.linetracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 44
-        versionName = "3.5.2-touch-merged"
+        versionCode = 45
+        versionName = "3.5.3-tflite-fix"
     }
 
     buildTypes {
@@ -29,6 +29,13 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    androidResources {
+        noCompress += "tflite"
+    }
 }
 
- dependencies { implementation("org.opencv:opencv:4.10.0") }
+dependencies {
+    implementation("org.opencv:opencv:4.10.0")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+}
