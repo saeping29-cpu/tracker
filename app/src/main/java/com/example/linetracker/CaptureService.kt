@@ -23,6 +23,13 @@ class CaptureService : Service() {
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
     private val tracker = BallTracker()
+    private lateinit var ballClassifier: BallClassifier
+    private val strikeJudge = StrikeBallJudge()
+    private var modelBallProbability = 0f
+    private var modelSaysBall = false
+    private var modelAvailable = false
+    private var lastModelAt = 0L
+    private var lastPitchDecision = StrikeBallJudge.Decision.UNKNOWN
     private var target = intArrayOf(45, 41, 55, 63)
     private var region = intArrayOf(25, 15, 75, 90)
     private var timingMs = 0
@@ -155,6 +162,7 @@ class CaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ballClassifier = BallClassifier(this)
         debugThread.start(); debugHandler=Handler(debugThread.looper)
         videoThread.start()
         videoHandler = Handler(videoThread.looper)
@@ -304,7 +312,7 @@ class CaptureService : Service() {
         val scene = battingDetector.observe(image)
         batting = deep || !battingGate || scene.batting
         if (scene.cut || !batting) {
-            tracker.reset(); pitchDetector.reset(); trail.clear(); pitchUntil=0L
+            tracker.reset(); pitchDetector.reset(); strikeJudge.reset(); trail.clear(); pitchUntil=0L
             if (scene.cut) diagnostic("scene cut: reset")
             if (!deep && (wasRecording || scene.cut)) videoHandler.post { closeVideo("scene ended"); clearPreRoll(); wasRecording=false }
         }
@@ -313,17 +321,29 @@ class CaptureService : Service() {
         // Positive timing delays the accessibility gesture after observed contact.
         if (hit && !collectOnly) scheduleTap(timingMs.coerceAtLeast(0).toLong())
         val observedPoint = tracker.point
-        if (observedPoint != null && tracker.confirmed) {
+        if (observedPoint != null && tracker.confirmed && now - lastModelAt >= 80L) {
+            lastModelAt = now
+            val result = ballClassifier.classify(image, observedPoint)
+            modelAvailable = result.available
+            modelBallProbability = result.ballProbability
+            modelSaysBall = result.isBall
+        }
+        val verifiedBall = observedPoint != null && tracker.confirmed && (!modelAvailable || modelSaysBall)
+        if (verifiedBall) {
+            strikeJudge.observe(observedPoint!!, image.width, image.height, target, true)
             if (!pitchSegmentActive) {
                 pitchId++
                 pitchSegmentActive = true
                 pitchStartAt = now
                 pitchFrame = 0
+                strikeJudge.start()
+                strikeJudge.observe(observedPoint, image.width, image.height, target, true)
             }
             pitchLastSeen = now
             pitchFrame++
         } else if (pitchSegmentActive && now - pitchLastSeen > 350L) {
-            diagnostic("pitch end id=$pitchId frames=$pitchFrame duration_ms=${now-pitchStartAt}")
+            lastPitchDecision = strikeJudge.finish()
+            diagnostic("pitch end id=$pitchId frames=$pitchFrame duration_ms=${now-pitchStartAt} model_ball=$modelSaysBall probability=$modelBallProbability decision=$lastPitchDecision")
             pitchSegmentActive = false
             pitchFrame = 0
         }
@@ -354,7 +374,9 @@ class CaptureService : Service() {
         
         if (now - lastPointTime > 70L || !tracker.confirmed) trail.clear()
         if (point != null && tracker.confirmed) { trail.add(point); lastPointTime = now; if (trail.size > 8) trail.removeAt(0) }
-        val trace = TraceFrame(image.width,image.height,region,target,point,trail.toList(),"${if(now<=pitchUntil) "PITCH" else "WAIT"} / ${tracker.status} / ${actualFps}fps",validContact,frames,tracker.candidateCount,tracker.launch,if(batting && tracker.confirmed) tracker.predictedPoint else null,batting && tracker.confirmed)
+        val modelText = if (!modelAvailable) "AI OFF" else "AI ${if(modelSaysBall) "BALL" else "NO_BALL"} ${(modelBallProbability*100).toInt()}%"
+        val decisionText = if (pitchSegmentActive && strikeJudge.touchedZone) "STRIKE?" else lastPitchDecision.name
+        val trace = TraceFrame(image.width,image.height,region,target,point,trail.toList(),"${if(now<=pitchUntil) "PITCH" else "WAIT"} / $modelText / $decisionText / ${tracker.status} / ${actualFps}fps",validContact,frames,tracker.candidateCount,tracker.launch,if(batting && tracker.confirmed) tracker.predictedPoint else null,batting && tracker.confirmed)
         if (showOverlay && now-lastOverlay >= 16L) {
             lastOverlay=now
             mainHandler.post { if (!stopped) AutoTapService.instance?.showTrace(trace) }
@@ -451,9 +473,11 @@ class CaptureService : Service() {
             videoHandler.post { closeVideo("service stopped"); clearPreRoll(); videoThread.quitSafely() }
         }
         if (workerHandler == null) { videoThread.quitSafely(); debugThread.quitSafely() }
+        ballClassifier.close()
         projection?.stop(); projection = null
         workerThread?.quitSafely(); workerThread = null
         workerHandler = null
         super.onDestroy()
     }
 }
+
