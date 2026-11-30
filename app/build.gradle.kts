@@ -2,22 +2,33 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
 android {
     namespace = "com.example.linetracker"
     compileSdk = 35
+
     defaultConfig {
         applicationId = "com.example.linetracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "3.5.1-ball-strike"
+        versionCode = 44
+        versionName = "3.5.2-touch-merged"
     }
-    buildTypes { release { isMinifyEnabled = false } }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget = "17" }
-    androidResources { noCompress += "tflite" }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
 }
-dependencies {
-    implementation("org.opencv:opencv:4.10.0")
-    implementation("org.tensorflow:tensorflow-lite:2.16.1")
-}
+
+ dependencies { implementation("org.opencv:opencv:4.10.0") }
