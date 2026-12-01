@@ -416,7 +416,7 @@ class CaptureService : Service() {
             samples.append("$session,$gameMode,$side,$pitchForm,$pitchArm,\"$safePitcher\",${if(pitchSegmentActive) pitchId else 0},${if(pitchSegmentActive) pitchFrame else 0},$frames,${now-sessionStart},$dtMs,${if(dtMs>0) 1000f/dtMs else 0f},${image.timestamp},${image.width},${image.height},${region.joinToString(";")},${target.joinToString(";")},\"$status\",${hit && tracker.confirmed},${point?.x ?: ""},${point?.y ?: ""},${point?.radius ?: ""},${tracker.candidateCount},${validContact},$showOverlay,,,\n")
             if (samples.length >= 32768) { file.appendText(samples.toString()); samples.clear() }
         }
-        val pictureDue = savePictures && (!pitchOnly || now <= pitchUntil) && now-lastPicture >= 150L && savedPictures < 300
+        val pictureDue = savePictures && !showOverlay && (!pitchOnly || now <= pitchUntil) && now-lastPicture >= 150L && savedPictures < 300
         val videoDue = recordVideo && (!pitchOnly || batting) && now >= retryAt && now-lastVideo >= 1000L/videoFps && videoBusy.compareAndSet(false,true)
         if (pictureDue || videoDue) {
             if (pictureDue) lastPicture = now
@@ -449,11 +449,11 @@ class CaptureService : Service() {
                                         if(deep) rawVideo=VideoWriter(java.io.File(dir,"raw_$segment.mp4"),copy.width,copy.height,videoFps,bitrate)
                                         while(preRoll.isNotEmpty()) {
                                             val f=preRoll.removeFirst()
-                                            try { video?.write(f.bitmap,f.trace); videoFrames++ } finally { f.bitmap.recycle() }
+                                            try { video?.write(f.bitmap,f.trace,f.time*1000L); videoFrames++ } finally { f.bitmap.recycle() }
                                         }
                                     }
-                                    rawVideo?.write(copy,null)
-                                    video?.write(copy,trace)
+                                    rawVideo?.write(copy,null,imageNs/1000L)
+                                    video?.write(copy,trace,imageNs/1000L)
                                     if(deep) { val map=java.io.File(dir,"video_index.csv"); if(!map.exists()) map.writeText("segment,submitted_global,frame,image_ns,elapsed_ms\n"); map.appendText("$segment,$videoFrames,$debugFrame,$imageNs,${now-sessionStart}\n") }
                                     videoFrames++; wasRecording=true; videoFailed=false
                                 }
@@ -462,16 +462,16 @@ class CaptureService : Service() {
                         }
                     }
                     if (pictureDue) {
-                    java.io.File(dir, "${now}_${frames}.jpg").outputStream().use { cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
-                    if (saveAnalysis) {
-                        val annotated = cropped.copy(android.graphics.Bitmap.Config.ARGB_8888,true)
-                        if (annotated != null) try {
-                            TraceOverlay.drawTrace(android.graphics.Canvas(annotated),trace,image.width,image.height)
-                            val out = java.io.File(dir,"analysis").apply { mkdirs() }
-                            java.io.File(out,"${now}_${frames}.jpg").outputStream().use { annotated.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,it) }
-                        } finally { annotated.recycle() }
-                    }
-                    savedPictures++
+                        java.io.File(dir, "${now}_${frames}.jpg").outputStream().use { cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+                        if (saveAnalysis) {
+                            val annotated = cropped.copy(android.graphics.Bitmap.Config.ARGB_8888,true)
+                            if (annotated != null) try {
+                                TraceOverlay.drawTrace(android.graphics.Canvas(annotated),trace,image.width,image.height)
+                                val out = java.io.File(dir,"analysis").apply { mkdirs() }
+                                java.io.File(out,"${now}_${frames}.jpg").outputStream().use { annotated.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,it) }
+                            } finally { annotated.recycle() }
+                        }
+                        savedPictures++
                     }
                 } finally { if (cropped !== bitmap) cropped.recycle() }
             } finally { bitmap.recycle() }
