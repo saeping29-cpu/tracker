@@ -19,7 +19,9 @@ class AutoTapService : AccessibilityService() {
             val service = instance ?: return false
             val path = Path().apply { moveTo(x, y) }
             val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0, 65)).build()
+                // The game reacts to ACTION_DOWN. A short stroke reduces the time
+                // the accessibility gesture occupies the input pipeline.
+                .addStroke(GestureDescription.StrokeDescription(path, 0, 18)).build()
             return service.dispatchGesture(gesture, null, null)
         }
     }

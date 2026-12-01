@@ -23,6 +23,7 @@ class CaptureService : Service() {
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
     private val tracker = BallTracker()
+    private var classifier: BallClassifier? = null
     private var target = intArrayOf(45, 41, 55, 63)
     private var region = intArrayOf(38, 28, 62, 77)
     private var timingMs = 0
@@ -38,7 +39,11 @@ class CaptureService : Service() {
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private val tapHandler = Handler(Looper.getMainLooper())
-    private val pendingTaps = mutableSetOf<Runnable>()
+    private var pendingTap: Runnable? = null
+    private var pendingTapPitchId = 0L
+    private var pendingTapDueAt = 0L
+    private var executedPitchId = 0L
+    private val inputLatencyMs = 70L
     @Volatile private var stopped = false
     private var side = "right"
     private var gameMode = "league"
@@ -104,6 +109,7 @@ class CaptureService : Service() {
     private var pitchLastSeen = 0L
     private var pitchStartAt = 0L
     private var pitchFrame = 0
+    private var observedPitchActive = false
     private var lastVideo = 0L
     @Volatile private var videoFailed = false
     @Volatile private var retryAt = 0L
@@ -120,12 +126,40 @@ class CaptureService : Service() {
             file.appendText("${System.currentTimeMillis()} $session $message\n")
         }
     }
-    private fun scheduleTap(delayMs: Long) {
+    private fun cancelPendingTap(reason: String) {
         tapHandler.post {
-            if (stopped) return@post
+            pendingTap?.let { tapHandler.removeCallbacks(it) }
+            if (pendingTap != null) diagnostic("tap cancelled: $reason pitch=$pendingTapPitchId")
+            pendingTap = null
+            pendingTapPitchId = 0L
+            pendingTapDueAt = 0L
+        }
+    }
+
+    /**
+     * Re-schedulable, one-shot tap keyed by pitch id. Forecasts may update while
+     * more than 40 ms remain; the final 40 ms are frozen to avoid racey cancels.
+     */
+    private fun scheduleTap(pitchId: Long, etaMs: Float, frameAt: Long) {
+        val delayMs = (etaMs.toLong() - inputLatencyMs + timingMs).coerceAtLeast(0L)
+        val requestedDueAt = frameAt + delayMs
+        tapHandler.post {
+            if (stopped || pitchId == executedPitchId) return@post
+            val now = SystemClock.elapsedRealtime()
+            if (pendingTap != null) {
+                if (pendingTapPitchId != pitchId) {
+                    pendingTap?.let { tapHandler.removeCallbacks(it) }
+                } else {
+                    val remaining = pendingTapDueAt - now
+                    if (remaining <= 40L || kotlin.math.abs(requestedDueAt-pendingTapDueAt) < 8L) return@post
+                    pendingTap?.let { tapHandler.removeCallbacks(it) }
+                }
+            }
             lateinit var action: Runnable
             action = Runnable {
-                pendingTaps.remove(action)
+                pendingTap = null
+                pendingTapPitchId = 0L
+                pendingTapDueAt = 0L
                 if (stopped || AutoTapService.foregroundPackage != gamePackage) {
                     diagnostic("tap cancelled: foreground=${AutoTapService.foregroundPackage}")
                     return@Runnable
@@ -133,11 +167,15 @@ class CaptureService : Service() {
                 tapRequests++
                 val x = screenWidth * tapX / 100f
                 val y = screenHeight * tapY / 100f
-                if (AutoTapService.tap(x, y)) tapAccepted++
-                diagnostic("tap request=$tapRequests accepted=$tapAccepted delay_ms=$delayMs x=$x y=$y")
+                val actualAt=SystemClock.elapsedRealtime()
+                val accepted=AutoTapService.tap(x, y)
+                if (accepted) { tapAccepted++; executedPitchId=pitchId }
+                diagnostic("tap pitch=$pitchId request=$tapRequests accepted=$accepted eta_ms=$etaMs latency_ms=$inputLatencyMs scheduled_at=$requestedDueAt actual_at=$actualAt timing_error_ms=${actualAt-requestedDueAt} x=$x y=$y")
             }
-            pendingTaps.add(action)
-            tapHandler.postDelayed(action, delayMs)
+            pendingTap=action
+            pendingTapPitchId=pitchId
+            pendingTapDueAt=requestedDueAt
+            tapHandler.postDelayed(action,(requestedDueAt-now).coerceAtLeast(0L))
         }
     }
     private fun closeVideo(reason: String) {
@@ -155,6 +193,8 @@ class CaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        classifier=BallClassifier(this)
+        tracker.classifier=classifier
         debugThread.start(); debugHandler=Handler(debugThread.looper)
         videoThread.start()
         videoHandler = Handler(videoThread.looper)
@@ -200,6 +240,9 @@ class CaptureService : Service() {
         pitchSegmentActive = false
         pitchLastSeen = 0L
         pitchFrame = 0
+        observedPitchActive = false
+        executedPitchId = 0L
+        cancelPendingTap("new session")
         deep = intent?.getBooleanExtra("deepDebug",true) ?: true
         tracker.debug=false
         tracker.useOpenCv=intent?.getBooleanExtra("useOpenCv",true) ?: true
@@ -211,7 +254,7 @@ class CaptureService : Service() {
         timingMs = (intent?.getIntExtra("timingMs", 0) ?: 0).coerceIn(-150, 150)
         if(deep) {
             val dir=java.io.File(filesDir,"training/$session").apply { mkdirs() }
-            val settings=org.json.JSONObject().put("session",session).put("side",side).put("pitch_arm",pitchArm).put("pitch_form",pitchForm).put("roi",org.json.JSONArray(region.toList())).put("target",org.json.JSONArray(target.toList())).put("launch",org.json.JSONArray(tracker.launch.toList())).put("video_fps_target",videoFps).put("overlay",false).put("version","3.5.2").put("opencv_requested",tracker.useOpenCv).put("raw_only",true).put("batting_gate_bypassed",true)
+            val settings=org.json.JSONObject().put("session",session).put("side",side).put("pitch_arm",pitchArm).put("pitch_form",pitchForm).put("roi",org.json.JSONArray(region.toList())).put("target",org.json.JSONArray(target.toList())).put("launch",org.json.JSONArray(tracker.launch.toList())).put("video_fps_target",videoFps).put("overlay",false).put("version","3.5.6").put("input_latency_ms",inputLatencyMs).put("ai_model_available",classifier?.available==true).put("opencv_requested",tracker.useOpenCv).put("raw_only",true).put("batting_gate_bypassed",true)
             debugWrite(dir,"settings.json", "",settings.toString()+"\n")
         }
         startForeground(1, notification("화면 캡처 준비 중"))
@@ -283,6 +326,7 @@ class CaptureService : Service() {
             if (!gateClosed && ((active.isNotBlank() && active != "com.android.systemui") || now - lastGameSeen >= 1500L)) {
                 gateClosed = true
                 tracker.reset(); trail.clear(); lastPitch = -10000L
+                cancelPendingTap("app gate $state")
                 pitchDetector.reset(); pitchUntil = 0L
                 videoHandler.post { closeVideo("app gate $state"); clearPreRoll(); wasRecording=false }
                 mainHandler.post { if (!stopped) AutoTapService.instance?.hideTrace() }
@@ -305,17 +349,20 @@ class CaptureService : Service() {
         batting = deep || !battingGate || scene.batting
         if (scene.cut || !batting) {
             tracker.reset(); pitchDetector.reset(); trail.clear(); pitchUntil=0L
+            cancelPendingTap(if(scene.cut) "scene cut" else "not batting")
             if (scene.cut) diagnostic("scene cut: reset")
             if (!deep && (wasRecording || scene.cut)) videoHandler.post { closeVideo("scene ended"); clearPreRoll(); wasRecording=false }
         }
-        val hit = if (batting && !scene.cut) tracker.process(image, region, target, false, now, timingMs) else false
-        // Negative timing is handled by predictive contact inside BallTracker.
-        // Positive timing delays the accessibility gesture after observed contact.
-        if (hit && !collectOnly) scheduleTap(timingMs.coerceAtLeast(0).toLong())
+        val hit = if (batting && !scene.cut) tracker.process(image, region, target, false, now) else false
+        // ETA is converted to an absolute, latency-compensated one-shot tap.
+        if (hit && !collectOnly) tracker.tapEtaMs?.let { scheduleTap(tracker.pitchId,it,now) }
+        if (tracker.decisionEvent && tracker.pitchDecision=="BALL") cancelPendingTap("ball decision pitch=${tracker.pitchId}")
+        if (observedPitchActive && !tracker.pitchActive) cancelPendingTap("pitch ended id=${tracker.pitchId}")
+        observedPitchActive=tracker.pitchActive
         val observedPoint = tracker.point
         if (observedPoint != null && tracker.confirmed) {
-            if (!pitchSegmentActive) {
-                pitchId++
+            if (!pitchSegmentActive || pitchId!=tracker.pitchId) {
+                pitchId=tracker.pitchId
                 pitchSegmentActive = true
                 pitchStartAt = now
                 pitchFrame = 0
@@ -333,7 +380,8 @@ class CaptureService : Service() {
             val prefix="$frames,${image.timestamp},"
             val p=tracker.point; val pred=tracker.predictedPoint
             val a=tracker.arrival
-            debugWrite(dir,"arrival.csv","frame,image_ns,track_id,eta_ms,x,y,radius,observed_contact,strike_probability,decision", "$prefix${tracker.trackId},${a?.ms ?: ""},${a?.x ?: ""},${a?.y ?: ""},${a?.radius ?: ""},${tracker.contact},${tracker.strikeProbability},${tracker.decision}\n")
+            debugWrite(dir,"arrival.csv","frame,image_ns,track_id,eta_ms,x,y,radius,observed_contact,strike_probability,decision,ai_status", "$prefix${tracker.trackId},${a?.ms ?: ""},${a?.x ?: ""},${a?.y ?: ""},${a?.radius ?: ""},${tracker.contact},${tracker.strikeProbability},${tracker.decision},${tracker.aiStatus}\n")
+            if(tracker.decisionEvent) debugWrite(dir,"pitch_decisions.csv","frame,image_ns,pitch_id,decision,probability,eta_ms,x,y,radius,track_id", "$prefix${tracker.pitchId},${tracker.pitchDecision},${tracker.strikeProbability},${tracker.tapEtaMs ?: ""},${a?.x ?: ""},${a?.y ?: ""},${a?.radius ?: ""},${tracker.trackId}\n")
             debugWrite(dir,"frames.csv","frame,image_ns,elapsed_ms,pitch_id,pitch_frame,dt_ms,fps,batting,cut,x,y,radius,pred_x,pred_y,pred_radius,track_id,confidence_score,confirmed,vx_px_ms,vy_px_ms,ax_px_ms2,ay_px_ms2,radius_rate,tracker_ms,raw_candidates,candidates,debug_dropped,heap_bytes,tracker_enabled,green_pixels,scene_changed,engine", "$prefix${now-sessionStart},${if(pitchSegmentActive) pitchId else 0},${if(pitchSegmentActive) pitchFrame else 0},$dtMs,${if(dtMs>0) 1000f/dtMs else 0f},${scene.batting},${scene.cut},${p?.x ?: ""},${p?.y ?: ""},${p?.radius ?: ""},${pred?.x ?: ""},${pred?.y ?: ""},${pred?.radius ?: ""},${tracker.trackId},${tracker.confidence},${tracker.confirmed},${tracker.velocityX},${tracker.velocityY},${tracker.ax},${tracker.ay},${tracker.radiusRate},${if(batting && !scene.cut) tracker.processingMs else 0f},${tracker.rawCandidateCount},${tracker.candidateCount},$debugDropped,${Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory()},${batting && !scene.cut},${scene.green},${scene.changed},${tracker.engine}\n")
             if(tracker.debug && batting && !scene.cut) {
                 debugWrite(dir,"candidates.csv","frame,image_ns,stage,x,y,radius,pixels,bw,bh,changed,quality,result",tracker.debugRows.lineSequence().filter{it.isNotEmpty()}.joinToString("") { prefix+it+"\n" })
@@ -438,9 +486,11 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         stopped = true
+        // The worker may still be using the interpreter; close it after its final frame.
+        workerHandler?.post { classifier?.close(); classifier=null }
         AutoTapService.instance?.hideTrace()
-        for (action in pendingTaps) tapHandler.removeCallbacks(action)
-        pendingTaps.clear()
+        pendingTap?.let { tapHandler.removeCallbacks(it) }
+        pendingTap=null; pendingTapPitchId=0L; pendingTapDueAt=0L
         reader?.setOnImageAvailableListener(null, null)
         display?.release(); display = null
         val oldReader = reader; reader = null

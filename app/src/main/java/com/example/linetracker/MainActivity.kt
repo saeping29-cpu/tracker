@@ -126,7 +126,7 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply { text = "공 출발 영역 그리기"; setOnClickListener { openSelector("launch") } })
         pitchOnly = CheckBox(this).apply { text = "투구 후보 구간만 영상 및 사진 저장 (실험, 기본 OFF)"; isChecked = false }
         root.addView(pitchOnly)
-        deepCheck=CheckBox(this).apply { text="3.5.2 경량 성능 기록 (FPS, 좌표, 도착 예측, 스트라이크 판정)"; isChecked=true }; root.addView(deepCheck)
+        deepCheck=CheckBox(this).apply { text="3.5.5 정밀 기록 (투구별 판정, ETA, 스트라이크/볼)"; isChecked=true }; root.addView(deepCheck)
         cvCheck=CheckBox(this).apply { text="OpenCV + Kalman 실험 모드"; isChecked=true }; root.addView(cvCheck)
         battingGate = CheckBox(this).apply { text = "일반 모드에서만 타격 화면 제한"; isChecked = false }
         root.addView(battingGate)
@@ -161,7 +161,7 @@ class MainActivity : Activity() {
                 },3000L)
             }
         })
-        label("타이밍 보정 (ms): 음수 = 예측으로 빠르게 / 양수 = 늦게, -150 ~ +150")
+        label("타이밍 보정 (ms): 기본 입력지연 70ms 기준, 음수 = 빠르게 / 양수 = 늦게")
         timingInput = field("보정 ms", "0", true)
         root.addView(Button(this).apply { text = "현재 타석 설정 저장"; setOnClickListener { saveSide(); Toast.makeText(this@MainActivity, "설정 저장 완료", Toast.LENGTH_SHORT).show() } })
         root.addView(Button(this).apply { text = "자동 터치 접근성 권한 설정"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
