@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.linetracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 45
-        versionName = "3.5.3-tflite-fix"
+        versionCode = 48
+        versionName = "3.5.6-ai-motion"
     }
 
     buildTypes {
