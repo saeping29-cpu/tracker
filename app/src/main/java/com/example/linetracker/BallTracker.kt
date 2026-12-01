@@ -41,7 +41,7 @@ class BallTracker {
     var decision = "WAIT"; private set
     private var previous: Blob? = null
     var launch = intArrayOf(42,30,58,50)
-    fun reset() { motion.reset(); filterId=0L; arrival=null; tracks=emptyList(); activeId=0; candidateCount=0; rawCandidateCount=0; status="대기"; frameIndex=0; bodyValid=false; previous=null; predictedPoint=null; confidence=0; confirmed=false; streak=0; candidateTime=0L; priorMask=null; lastCandidates=emptyList(); point=null; missing=0; vx=0f; vy=0f; ax=0f; ay=0f; radiusRate=0f; previousTime=0L; locked=false; contact=false; strikeProbability=0f; decision="WAIT" }
+    fun reset() { motion.reset(); filterId=0L; arrival=null; tracks=emptyList(); activeId=0; candidateCount=0; rawCandidateCount=0; status="대기"; frameIndex=0; bodyValid=false; previous=null; predictedPoint=null; confidence=0; confirmed=false; streak=0; movingStreak=0; candidateTime=0L; priorMask=null; lastCandidates=emptyList(); point=null; missing=0; vx=0f; vy=0f; ax=0f; ay=0f; radiusRate=0f; previousTime=0L; locked=false; contact=false; strikeProbability=0f; decision="WAIT" }
 
     private var priorMask: BooleanArray? = null
     private var roiKey = ""
@@ -62,6 +62,7 @@ class BallTracker {
     private var lastCandidates = emptyList<Blob>()
     private var previousTime = 0L
     private var missing = 0
+    private var movingStreak = 0
     private var lastTrigger = -100000L
     private var locked = false
     private var lastSeen = 0L
@@ -299,7 +300,7 @@ class BallTracker {
                 status="예측 위치 · 누락 $missing · 신뢰 $confidence"
                 return false
             }
-            if (now-lastSeen >= 260L || missing>5 || (prev == null && missing >= 3)) { activeId=0L; previous = null; previousTime = 0L; vx = 0f; vy = 0f; ax=0f; ay=0f; radiusRate=0f; streak=0; confirmed=false; confidence=0 }
+            if (now-lastSeen >= 260L || missing>5 || (prev == null && missing >= 3)) { activeId=0L; previous = null; previousTime = 0L; vx = 0f; vy = 0f; ax=0f; ay=0f; radiusRate=0f; streak=0; movingStreak=0; confirmed=false; confidence=0 }
             if (now - lastSeen >= 650L) locked = false
             status = when {
                 brightPixels == 0 -> "공 미검출: 밝은 픽셀 0"
@@ -309,7 +310,12 @@ class BallTracker {
             return false
         }
         streak=winner?.hits ?: 0
-        confirmed = streak >= 3
+        val observedSpeed = if (prev != null && previousTime > 0L) {
+            hypot(selected.x-prev.x, selected.y-prev.y) / (now-previousTime).coerceAtLeast(1L).toFloat()
+        } else hypot(winner?.vx ?: 0f, winner?.vy ?: 0f)
+        val movingNow = observedSpeed >= .18f && (prev == null || hypot(selected.x-prev.x, selected.y-prev.y) >= 3f*scale)
+        movingStreak = if (movingNow) movingStreak + 1 else 0
+        confirmed = streak >= 3 && movingStreak >= 2
         point = Point(selected.x, selected.y, selected.radius)
         missing = 0
         lastSeen = now
