@@ -230,6 +230,8 @@ class CaptureService : Service() {
         saveAnalysis = intent?.getBooleanExtra("saveAnalysis", true) ?: true
         savePictures = intent?.getBooleanExtra("savePictures", true) ?: true
         side = if (intent?.getStringExtra("side") == "left") "left" else "right"
+        tracker.batterSide = side
+
         gameMode = intent?.getStringExtra("gameMode")?.takeIf { it in listOf("league", "live", "practice") } ?: "league"
         pitchForm = intent?.getStringExtra("pitchForm") ?: "three_quarter"
         pitchArm = intent?.getStringExtra("pitchArm") ?: "right"
@@ -246,7 +248,7 @@ class CaptureService : Service() {
         deep = intent?.getBooleanExtra("deepDebug",true) ?: true
         tracker.debug=false
         tracker.useOpenCv=intent?.getBooleanExtra("useOpenCv",true) ?: true
-        if(deep) { recordVideo=false; pitchOnly=false; showOverlay=false; savePictures=false; videoFps=30; bitrate=4000000 }
+        if (deep) { recordVideo = false; pitchOnly = false; savePictures = false; videoFps = 30; bitrate = 4000000 }
         tapX = intent?.getIntExtra("tapX", 50) ?: 50
         tapY = intent?.getIntExtra("tapY", 50) ?: 50
         region = intent?.getIntArrayExtra("region") ?: region
