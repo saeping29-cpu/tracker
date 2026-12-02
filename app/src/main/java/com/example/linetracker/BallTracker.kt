@@ -3,7 +3,7 @@ package com.example.linetracker
 import android.media.Image
 import kotlin.math.*
 
-/** Bright moving ball detector tuned for CPBV perspective, downward pitch gating, and predictive timing. */
+/** Bright moving ball detector tuned for CPBV perspective, grass contrast, batter guard, and predictive timing. */
 class BallTracker {
     private data class Blob(val x: Float, val y: Float, val radius: Float, val pixels: Int, val quality: Float = 0f)
     data class Point(val x: Float, val y: Float, val radius: Float)
@@ -49,7 +49,8 @@ class BallTracker {
     var tapEtaMs: Float? = null; private set
     var depthArrival: Arrival? = null; private set
     private var previous: Blob? = null
-    var launch = intArrayOf(41, 34, 59, 47)
+    var launch = intArrayOf(45, 34, 55, 45)
+    var batterSide = "right"
 
     fun reset() {
         motion.reset(); filterId = 0L; arrival = null; depthArrival = null; tracks = emptyList()
@@ -140,10 +141,10 @@ class BallTracker {
             val cx = if (best != null) best.blob.x + best.vx * ageMs else (launch[0] + launch[2]) * w / 200f
             val cy = if (best != null) best.blob.y + best.vy * ageMs else (launch[1] + launch[3]) * h / 200f
 
-            val l = (if (!dynamicCrop) outerL.toFloat() else if (wide) min(700 * sxScale, cx - half) else if (best != null) cx - half else min(launch[0], launch[2]) * w / 100f).toInt().coerceIn(outerL, outerR - 1)
-            val r = (if (!dynamicCrop) outerR.toFloat() else if (wide) max(1300 * sxScale, cx + half) else if (best != null) cx + half else max(launch[0], launch[2]) * w / 100f).toInt().coerceIn(l + 1, outerR)
-            val t = (if (!dynamicCrop) outerT.toFloat() else if (wide) min(320 * syScale, cy - half) else if (best != null) cy - half else min(launch[1], launch[3]) * h / 100f).toInt().coerceIn(outerT, outerB - 1)
-            val b = (if (!dynamicCrop) outerB.toFloat() else if (wide) max(940 * syScale, cy + half) else if (best != null) cy + half else max(launch[1], launch[3]) * h / 100f).toInt().coerceIn(t + 1, outerB)
+            val l = (if (!dynamicCrop) outerL.toFloat() else if (wide) min(820 * sxScale, cx - half) else if (best != null) cx - half else min(launch[0], launch[2]) * w / 100f).toInt().coerceIn(outerL, outerR - 1)
+            val r = (if (!dynamicCrop) outerR.toFloat() else if (wide) max(1180 * sxScale, cx + half) else if (best != null) cx + half else max(launch[0], launch[2]) * w / 100f).toInt().coerceIn(l + 1, outerR)
+            val t = (if (!dynamicCrop) outerT.toFloat() else if (wide) min(380 * syScale, cy - half) else if (best != null) cy - half else min(launch[1], launch[3]) * h / 100f).toInt().coerceIn(outerT, outerB - 1)
+            val b = (if (!dynamicCrop) outerB.toFloat() else if (wide) max(840 * syScale, cy + half) else if (best != null) cy + half else max(launch[1], launch[3]) * h / 100f).toInt().coerceIn(t + 1, outerB)
 
             scanPixels = (r - l) * (b - t)
             scanMode = if (!dynamicCrop) "legacy-fixed" else if (wide) "wide" else if (best != null) "focus" else "release"
@@ -184,15 +185,17 @@ class BallTracker {
                 }
             }
 
-            val floor = if (useOpenCv && motion.available) 145 else 165
+            // Grass-aware bright white ball detector: preserves anti-aliased ball edges over green outfield grass
+            val floor = if (useOpenCv && motion.available) 125 else 145
             fun bright(px: Int, py: Int): Boolean {
                 if (px !in l until r || py !in t until b) return false
                 val off = ((py - t) * rw + px - l) * 3
                 val a = rgb[off].toInt() and 255
                 val c = rgb[off + 1].toInt() and 255
                 val d = rgb[off + 2].toInt() and 255
+                val hi = max(a, max(c, d))
                 val lo = min(a, min(c, d))
-                return lo >= floor && max(a, max(c, d)) - lo <= 105
+                return hi >= floor + 45 && lo >= floor - 15 && (hi - lo) <= 125
             }
 
             val cvMotion = if (useOpenCv) motion.update(rgb, rw, rh, l, t) else null
@@ -249,7 +252,6 @@ class BallTracker {
                 val bh = maxY - minY + 1
                 val motionRatio = changed.toFloat() / tail
                 val motionOk = if (useOpenCv) changed >= 2 && motionRatio >= .12f else changed >= 1 && motionRatio >= .08f
-                // Reject wide horizontal UI text (e.g., "128 km/h") while allowing vertical fastball motion blur
                 val notHorizontalText = bw <= bh * 1.9f
                 val aspectOk = max(bw, bh).toFloat() / min(bw, bh).coerceAtLeast(1) <= 3.6f
                 if (motionOk && notHorizontalText && tail in 1..320 && aspectOk && tail.toFloat() / (bw * bh) > .24f) {
@@ -284,7 +286,7 @@ class BallTracker {
                     for (yy in max(t, cy - rad)..min(b - 1, cy + rad)) for (xx in max(l, cx - rad)..min(r - 1, cx + rad)) {
                         if (!bright(xx, yy)) continue
                         val off = ((yy - t) * rw + xx - l) * 3
-                        val weight = (min(rgb[off].toInt() and 255, min(rgb[off + 1].toInt() and 255, rgb[off + 2].toInt() and 255)) - (floor - 1)).toDouble().coerceAtLeast(1.0)
+                        val weight = (min(rgb[off].toInt() and 255, min(rgb[off + 1].toInt() and 255, rgb[off + 2].toInt() and 255)) - (floor - 16)).toDouble().coerceAtLeast(1.0)
                         n++; sw += weight; sx += (xx + 0.5) * weight; sy += (yy + 0.5) * weight
                         if (abs(xx - cx) == rad || abs(yy - cy) == rad) edge++
                     }
@@ -358,11 +360,17 @@ class BallTracker {
             }
             tracks = next.sortedByDescending { it.score }.distinctBy { Triple(it.blob.x.toInt() / 4, it.blob.y.toInt() / 4, it.hits.coerceAtMost(3)) }.take(3)
 
-            // Fast 2-hit lock-on with downward pitch travel requirement
+            // Guard against batter elbow/uniform on the batter side of the ROI
+            val guardMargin = (outerR - outerL) * 0.14f
             val winner = tracks.filter {
+                val dxTotal = abs(it.blob.x - it.startX)
+                val dyTotal = it.blob.y - it.startY
+                val batterClear = if (batterSide == "left") it.blob.x <= (outerR - guardMargin) else it.blob.x >= (outerL + guardMargin)
                 (activeId == 0L || it.id == activeId) && it.time == now && it.misses == 0 &&
                     it.hits >= 2 && it.independent >= 1 &&
-                    (it.blob.y - it.startY) >= 14f * syScale &&
+                    batterClear &&
+                    dyTotal >= 14f * syScale &&
+                    dyTotal >= dxTotal * 1.1f &&
                     it.vy >= 0.14f * syScale &&
                     it.score >= 42f && (!bodyValid || hypot(it.blob.x - bodyX, it.blob.y - bodyY) > 35f * scale)
             }.maxByOrNull { it.score }
@@ -423,7 +431,6 @@ class BallTracker {
             val tr = max(target[0], target[2]) * w / 100f
             val tt = min(target[1], target[3]) * h / 100f
             val tb = max(target[1], target[3]) * h / 100f
-            // Separate 3D home-plate crossing plane (lower 42% of 2D strike box) from release overlap
             val plateY = tt + (tb - tt) * 0.58f
 
             fun touchesPlate(q: Blob): Boolean {
@@ -479,7 +486,6 @@ class BallTracker {
                 (selected.radius + radiusRate * previewMs).coerceAtLeast(.5f)
             )
 
-            // Predict curved trajectory arrival at the home-plate plane (plateY..tb)
             if (confirmed && prev != null && dt in 1..100 && !contact && vy > .14f * syScale) {
                 for (ms in 2..300 step 2) {
                     val f = ms.toFloat()
