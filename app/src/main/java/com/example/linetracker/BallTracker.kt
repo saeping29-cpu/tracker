@@ -41,7 +41,6 @@ class BallTracker {
     var contact = false; private set
     var strikeProbability = 0f; private set
     var decision = "WAIT"; private set
-    /** One-pitch state. pitchDecision is latched once and never changes for that pitch. */
     var pitchId = 0L; private set
     var pitchActive = false; private set
     var pitchDecision = "WAIT"; private set
@@ -51,6 +50,7 @@ class BallTracker {
     private var previous: Blob? = null
     var launch = intArrayOf(45, 34, 55, 45)
     var batterSide = "right"
+    private var cooldownUntil = 0L
 
     fun reset() {
         motion.reset(); filterId = 0L; arrival = null; depthArrival = null; tracks = emptyList()
@@ -60,7 +60,7 @@ class BallTracker {
         candidateTime = 0L; priorMask = null; lastCandidates = emptyList(); point = null; missing = 0
         vx = 0f; vy = 0f; ax = 0f; ay = 0f; radiusRate = 0f; previousTime = 0L; locked = false
         contact = false; strikeProbability = 0f; decision = "WAIT"; pitchActive = false
-        pitchDecision = "WAIT"; decisionEvent = false; tapEtaMs = null
+        pitchDecision = "WAIT"; decisionEvent = false; tapEtaMs = null; cooldownUntil = 0L
     }
 
     private fun beginPitch(now: Long) {
@@ -78,6 +78,7 @@ class BallTracker {
         pitchActive = false
         locked = false
         tapEtaMs = null
+        cooldownUntil = android.os.SystemClock.elapsedRealtime() + 650L
     }
 
     private var priorMask: BooleanArray? = null
@@ -116,6 +117,11 @@ class BallTracker {
             arrival = null; depthArrival = null; tapEtaMs = null; decisionEvent = false
             point = null; predictedPoint = null; candidateCount = 0; contact = false
             strikeProbability = 0f; decision = "WAIT"
+
+            if (now < cooldownUntil) {
+                status = "투구 결과 대기 중"
+                return false
+            }
 
             val w = image.width
             val h = image.height
@@ -185,7 +191,6 @@ class BallTracker {
                 }
             }
 
-            // Grass-aware bright white ball detector: preserves anti-aliased ball edges over green outfield grass
             val floor = if (useOpenCv && motion.available) 125 else 145
             fun bright(px: Int, py: Int): Boolean {
                 if (px !in l until r || py !in t until b) return false
@@ -251,10 +256,10 @@ class BallTracker {
                 val bw = maxX - minX + 1
                 val bh = maxY - minY + 1
                 val motionRatio = changed.toFloat() / tail
-                val motionOk = if (useOpenCv) changed >= 2 && motionRatio >= .12f else changed >= 1 && motionRatio >= .08f
-                val notHorizontalText = bw <= bh * 1.9f
-                val aspectOk = max(bw, bh).toFloat() / min(bw, bh).coerceAtLeast(1) <= 3.6f
-                if (motionOk && notHorizontalText && tail in 1..320 && aspectOk && tail.toFloat() / (bw * bh) > .24f) {
+                val motionOk = if (tail <= 12) changed >= 1 else (changed >= 2 && motionRatio >= .15f)
+                val notHorizontalText = bw <= bh * 1.7f
+                val aspectOk = max(bw, bh).toFloat() / min(bw, bh).coerceAtLeast(1) <= 2.8f
+                if (motionOk && notHorizontalText && tail in 1..45 && aspectOk && tail.toFloat() / (bw * bh) > .30f) {
                     coarse.add(
                         Blob(
                             bx, by, max(bw, bh) * step / 2f, tail,
@@ -277,10 +282,11 @@ class BallTracker {
             val expectedX = (prior?.x ?: 0f) + vx * age + 0.5f * ax * age * age
             val expectedY = (prior?.y ?: 0f) + vy * age + 0.5f * ay * age * age
 
-            val refined = coarse.asSequence().filter { it.radius <= max(14f * sxScale, (prior?.radius ?: 0f) * 1.8f) }
+            val maxBallRadius = 8.5f * sxScale
+            val refined = coarse.asSequence().filter { it.radius <= maxBallRadius }
                 .sortedByDescending { q -> q.quality - if (prior != null) min(2f, hypot(q.x - expectedX, q.y - expectedY) / max(30f, w * .06f)) else 0f }
                 .take(8).plus(coarse.sortedByDescending { it.quality }.take(4).asSequence()).distinct().mapNotNull { q ->
-                    val rad = ceil(q.radius + 2).toInt().coerceIn(2, 22)
+                    val rad = ceil(q.radius + 2).toInt().coerceIn(2, 14)
                     val cx = q.x.toInt(); val cy = q.y.toInt()
                     var n = 0; var sx = 0.0; var sy = 0.0; var sw = 0.0; var edge = 0
                     for (yy in max(t, cy - rad)..min(b - 1, cy + rad)) for (xx in max(l, cx - rad)..min(r - 1, cx + rad)) {
@@ -290,9 +296,9 @@ class BallTracker {
                         n++; sw += weight; sx += (xx + 0.5) * weight; sy += (yy + 0.5) * weight
                         if (abs(xx - cx) == rad || abs(yy - cy) == rad) edge++
                     }
-                    if (n == 0 || edge > max(5, n / 3)) null else {
+                    if (n == 0 || edge > max(4, n / 3)) null else {
                         val rr = sqrt(n / PI).toFloat()
-                        if (rr > max(13f * sxScale, (prior?.radius ?: 0f) * 1.8f)) null
+                        if (rr > maxBallRadius) null
                         else Blob((sx / sw).toFloat(), (sy / sw).toFloat(), rr, n, q.quality)
                     }
                 }.toList()
@@ -317,8 +323,7 @@ class BallTracker {
             val predictedCandidates = if (prior != null) ranked.filter { hypot(it.x - expectedX, it.y - expectedY) <= predictionGate }.take(4) else ranked.take(4)
             val candidates = if (predictedCandidates.isNotEmpty()) predictedCandidates else ranked.take(2)
             candidateCount = candidates.size
-
-            val prev = previous
+                        val prev = previous
             val dtTrack = (now - previousTime).coerceIn(1L, 260L).toFloat()
             val next = ArrayList<Track>()
             for (tr in tracks) {
@@ -360,7 +365,6 @@ class BallTracker {
             }
             tracks = next.sortedByDescending { it.score }.distinctBy { Triple(it.blob.x.toInt() / 4, it.blob.y.toInt() / 4, it.hits.coerceAtMost(3)) }.take(3)
 
-            // Guard against batter elbow/uniform on the batter side of the ROI
             val guardMargin = (outerR - outerL) * 0.14f
             val winner = tracks.filter {
                 val dxTotal = abs(it.blob.x - it.startX)
