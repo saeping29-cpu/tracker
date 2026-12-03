@@ -404,7 +404,7 @@ class CaptureService : Service() {
         
         if (now - lastPointTime > 260L || !tracker.confirmed) trail.clear()
         if (point != null && tracker.confirmed) { trail.add(point); lastPointTime = now; if (trail.size > 8) trail.removeAt(0) }
-        val trace = TraceFrame(image.width,image.height,region,target,point,trail.toList(),"${if(now<=pitchUntil) "PITCH" else "WAIT"} / ${tracker.status} / ${actualFps}fps",validContact,frames,tracker.candidateCount,tracker.launch,if(batting && tracker.confirmed) tracker.predictedPoint else null,batting && tracker.confirmed)
+        val trace = TraceFrame(image.width,image.height,region,target,tracker.point,trail.toList(),"${if(tracker.confirmed) "LOCK" else "SEARCH"} / ${tracker.status} / ${actualFps}fps",validContact,frames,tracker.candidateCount,tracker.launch,if(batting && tracker.confirmed) tracker.predictedPoint else null,batting && tracker.confirmed,tracker.candidatePoints,tracker.provisionalPoint)
         if (showOverlay && now-lastOverlay >= 16L) {
             lastOverlay=now
             mainHandler.post { if (!stopped) AutoTapService.instance?.showTrace(trace) }
@@ -451,11 +451,11 @@ class CaptureService : Service() {
                                         if(deep) rawVideo=VideoWriter(java.io.File(dir,"raw_$segment.mp4"),copy.width,copy.height,videoFps,bitrate)
                                         while(preRoll.isNotEmpty()) {
                                             val f=preRoll.removeFirst()
-                                            try { video?.write(f.bitmap,f.trace,f.time*1000L); videoFrames++ } finally { f.bitmap.recycle() }
+                                            try { video?.write(f.bitmap,f.trace); videoFrames++ } finally { f.bitmap.recycle() }
                                         }
                                     }
-                                    rawVideo?.write(copy,null,imageNs/1000L)
-                                    video?.write(copy,trace,imageNs/1000L)
+                                    rawVideo?.write(copy,null)
+                                    video?.write(copy,trace)
                                     if(deep) { val map=java.io.File(dir,"video_index.csv"); if(!map.exists()) map.writeText("segment,submitted_global,frame,image_ns,elapsed_ms\n"); map.appendText("$segment,$videoFrames,$debugFrame,$imageNs,${now-sessionStart}\n") }
                                     videoFrames++; wasRecording=true; videoFailed=false
                                 }

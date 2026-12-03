@@ -90,40 +90,7 @@ class MainActivity : Activity() {
             form = forms[(forms.indexOf(form) + 1) % forms.size]
             prefs.edit().putString("pitch_form", form).apply()
             formButton.text = "투구폼: ${formName()}"
-            loadSide()        
-            if (!prefs.getBoolean("migrated_cpbv_v4", false)){        if (!prefs.getBoolean("migrated_cpbv_v4", false)) {
-            prefs.edit()
-                .putBoolean("migrated_cpbv_v4", true)
-                .putString("right_launch", "46,35,54,45")
-                .putString("left_launch", "46,35,55,45")
-                .putString("right_region", "44,34,56,62")
-                .putString("left_region", "44,34,56,62")
-                .putString("right_target", "45,42,55,62")
-                .putString("left_target", "45,42,55,62")
-                .putInt("tapX", 82)
-                .putInt("tapY", 60)
-                .putBoolean("showOverlay", true)
-                .putBoolean("battingGate", true)
-                .putBoolean("deepDebug", false)
-                .apply()
-        }
-
-            prefs.edit()
-                .putBoolean("migrated_cpbv_v4", true)
-                .putString("right_launch", "46,35,54,45")
-                .putString("left_launch", "46,35,55,45")
-                .putString("right_region", "44,34,56,62")
-                .putString("left_region", "44,34,56,62")
-                .putString("right_target", "45,42,55,62")
-                .putString("left_target", "45,42,55,62")
-                .putInt("tapX", 82)
-                .putInt("tapY", 60)
-                .putBoolean("showOverlay", true)
-                .putBoolean("battingGate", true)
-                .putBoolean("deepDebug", false)
-                .apply()
-        }
-
+            loadSide()
         }
         armButton = Button(this).apply { text = if (arm == "left") "투수: 좌완" else "투수: 우완" }
         root.addView(armButton)
@@ -199,7 +166,7 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply { text = "현재 타석 설정 저장"; setOnClickListener { saveSide(); Toast.makeText(this@MainActivity, "설정 저장 완료", Toast.LENGTH_SHORT).show() } })
         root.addView(Button(this).apply { text = "자동 터치 접근성 권한 설정"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
         root.addView(Button(this).apply {
-            text = "학습 데이터 수집 시작 (자동 터치 없음)"
+            text = "공 탐지 테스트 시작 (자동 터치 없음)"
             setOnClickListener { startCapture(true) }
         })
         root.addView(Button(this).apply {
@@ -220,7 +187,7 @@ class MainActivity : Activity() {
         })
         pictures = CheckBox(this).apply { text = "학습 화면 JPEG 저장 (최대 300장/세션, 약 6fps)"; isChecked = false }
         root.addView(pictures)
-        overlayCheck = CheckBox(this).apply { text = "실시간 추적 표시 (접근성 필요; 학습 원본에 표시가 섞일 수 있음)"; isChecked = false }
+        overlayCheck = CheckBox(this).apply { text = "실시간 공 후보 표시 (노랑 후보 · 청록 검증 중 · 초록 확정)"; isChecked = true }
         analysisCheck = CheckBox(this).apply { text = "포인터/영역/궤적 포함 분석 JPEG 저장"; isChecked = true }
         root.addView(overlayCheck); root.addView(analysisCheck)
         videoCheck = CheckBox(this).apply { text = "MP4 분석 영상 저장 (수집 시작/중지 연동)"; isChecked = false }
