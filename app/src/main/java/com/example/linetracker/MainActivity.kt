@@ -90,7 +90,8 @@ class MainActivity : Activity() {
             form = forms[(forms.indexOf(form) + 1) % forms.size]
             prefs.edit().putString("pitch_form", form).apply()
             formButton.text = "투구폼: ${formName()}"
-            loadSide()        if (!prefs.getBoolean("migrated_cpbv_v4", false)) {        if (!prefs.getBoolean("migrated_cpbv_v4", false)) {
+            loadSide()        
+            if (!prefs.getBoolean("migrated_cpbv_v4", false)){        if (!prefs.getBoolean("migrated_cpbv_v4", false)) {
             prefs.edit()
                 .putBoolean("migrated_cpbv_v4", true)
                 .putString("right_launch", "46,35,54,45")
