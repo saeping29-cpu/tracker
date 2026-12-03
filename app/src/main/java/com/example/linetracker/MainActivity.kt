@@ -12,9 +12,9 @@ import android.view.Gravity
 import android.widget.*
 
 class MainActivity : Activity() {
-    private val defaultRegion = intArrayOf(38, 28, 62, 77)
+    private val defaultRegion = intArrayOf(44, 34, 56, 62)
     private val legacyWideRegion = intArrayOf(25, 15, 75, 90)
-    private val defaultTarget = intArrayOf(45, 41, 55, 63)
+    private val defaultTarget = intArrayOf(45, 42, 55, 62)
     private val captureRequest = 1001
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private lateinit var xInput: EditText
@@ -90,7 +90,23 @@ class MainActivity : Activity() {
             form = forms[(forms.indexOf(form) + 1) % forms.size]
             prefs.edit().putString("pitch_form", form).apply()
             formButton.text = "투구폼: ${formName()}"
-            loadSide()        if (!prefs.getBoolean("migrated_cpbv_v4", false)) {
+            loadSide()        if (!prefs.getBoolean("migrated_cpbv_v4", false)) {        if (!prefs.getBoolean("migrated_cpbv_v4", false)) {
+            prefs.edit()
+                .putBoolean("migrated_cpbv_v4", true)
+                .putString("right_launch", "46,35,54,45")
+                .putString("left_launch", "46,35,55,45")
+                .putString("right_region", "44,34,56,62")
+                .putString("left_region", "44,34,56,62")
+                .putString("right_target", "45,42,55,62")
+                .putString("left_target", "45,42,55,62")
+                .putInt("tapX", 82)
+                .putInt("tapY", 60)
+                .putBoolean("showOverlay", true)
+                .putBoolean("battingGate", true)
+                .putBoolean("deepDebug", false)
+                .apply()
+        }
+
             prefs.edit()
                 .putBoolean("migrated_cpbv_v4", true)
                 .putString("right_launch", "46,35,54,45")
