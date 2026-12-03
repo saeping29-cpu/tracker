@@ -90,7 +90,23 @@ class MainActivity : Activity() {
             form = forms[(forms.indexOf(form) + 1) % forms.size]
             prefs.edit().putString("pitch_form", form).apply()
             formButton.text = "투구폼: ${formName()}"
-            loadSide()
+            loadSide()        if (!prefs.getBoolean("migrated_cpbv_v4", false)) {
+            prefs.edit()
+                .putBoolean("migrated_cpbv_v4", true)
+                .putString("right_launch", "46,35,54,45")
+                .putString("left_launch", "46,35,55,45")
+                .putString("right_region", "44,34,56,62")
+                .putString("left_region", "44,34,56,62")
+                .putString("right_target", "45,42,55,62")
+                .putString("left_target", "45,42,55,62")
+                .putInt("tapX", 82)
+                .putInt("tapY", 60)
+                .putBoolean("showOverlay", true)
+                .putBoolean("battingGate", true)
+                .putBoolean("deepDebug", false)
+                .apply()
+        }
+
         }
         armButton = Button(this).apply { text = if (arm == "left") "투수: 좌완" else "투수: 우완" }
         root.addView(armButton)
