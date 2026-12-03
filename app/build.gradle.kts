@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.linetracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
-        versionName = "3.5.6-ai-motion"
+        versionCode = 49
+        versionName = "3.5.7-ball-detection"
     }
 
     buildTypes {
